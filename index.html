@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#fff3de">
+<title>糖果碰碰</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:20px 12px;color:#4f2c4a;font-family:"Arial Rounded MT Bold","PingFang TC","Microsoft JhengHei",sans-serif;text-align:center;background:radial-gradient(circle,#fff9 2px,transparent 3px) 0 0/22px 22px,linear-gradient(155deg,#fff3ce,#ffe2ed 65%,#eadfff)}
+main{width:min(100%,430px)}
+h1{margin:0;font-size:clamp(36px,10vw,62px);letter-spacing:.07em;line-height:1.15;color:#a43866;text-shadow:0 3px #fff}
+p{margin:8px 0 14px;font-size:15px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0 0 10px}
+.stats div{border:2px solid white;border-radius:17px;background:#fff9;padding:5px;color:#664059;font-size:13px}
+.stats strong{display:block;font-size:23px;color:#713253;font-variant-numeric:tabular-nums}
+.playfield{position:relative;border:3px solid #fff;border-radius:25px;background:#735072;padding:9px;box-shadow:0 7px #be89ad,0 14px 25px #72366325}
+#board{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+button{font:inherit;cursor:pointer;touch-action:manipulation}
+.tile,.space{width:100%;aspect-ratio:1}
+.tile{border:0;border-radius:26%;padding:0;color:#522d46;font-size:clamp(15px,5.3vw,26px);background:var(--c);box-shadow:inset 0 3px #ffffff8a,inset 0 -4px #401d402b;transition:transform .13s;display:grid;place-items:center}
+.tile:hover{filter:brightness(1.08)}
+.tile:active{transform:scale(.88)}
+button:focus-visible{outline:3px solid #fff;outline-offset:-4px;box-shadow:0 0 0 2px #522d46}
+.space{border-radius:26%;background:#ffffff0d}
+.c0{--c:#ff9bb4}.c1{--c:#ffdb72}.c2{--c:#aee8af}.c3{--c:#a8ddff}.c4{--c:#d9b8ff}
+.tile.no{animation:wiggle .25s}
+.tile.fresh{animation:pop .22s}
+@keyframes wiggle{25%,75%{transform:translateX(-3px)}50%{transform:translateX(3px)}}
+@keyframes pop{from{transform:scale(.72)}to{transform:scale(1)}}
+#overlay{position:absolute;inset:0;display:grid;place-items:center;padding:16px;background:#61445c72;border-radius:21px}
+#overlay[hidden]{display:none}
+.card{width:min(100%,285px);padding:20px 12px;border:3px solid white;border-radius:25px;background:#fff7e6;box-shadow:0 8px #4931474a}
+.mascot{font-size:45px;line-height:1}
+h2{margin:8px 0 0;font-size:24px}
+#action,#restart{border:0;border-radius:100px;font-weight:bold;min-height:44px}
+#action{padding:0 25px;background:#a43866;color:white;box-shadow:0 4px #77214b}
+#restart{padding:0 18px;color:#713253;background:#fff8}
+#status{min-height:22px;margin:15px 0 4px;font-weight:bold}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<h1>糖果碰碰</h1>
+<p>點兩顆以上相連的同色糖果，連得越多分數越高！</p>
+<section class="stats" aria-label="遊戲分數">
+<div>分數<strong id="score">0</strong></div><div>剩餘步數<strong id="moves">18</strong></div><div>最高分<strong id="best">0</strong></div>
+</section>
+<div class="playfield">
+<div id="board" aria-label="糖果棋盤" inert></div>
+<section id="overlay">
+<div class="card"><div class="mascot" aria-hidden="true">🍬</div><h2 id="heading">糖果時間！</h2>
+<p id="summary">18 步，看看妳能拿幾分？</p><button id="action">開始玩</button></div>
+</section>
+</div>
+<p id="status" role="status"></p>
+<button id="restart" hidden>重新開始</button>
+</main>
+<script>
+const size = 7;
+const turnLimit = 18;
+const candies = [['♥','草莓'],['★','檸檬'],['✿','蘋果'],['●','藍莓'],['◆','葡萄']];
+const board = document.querySelector('#board');
+const overlay = document.querySelector('#overlay');
+const action = document.querySelector('#action');
+const restart = document.querySelector('#restart');
+const status = document.querySelector('#status');
+let grid, score, moves, best = 0;
+try { best = Number(localStorage.getItem('candy-pop.best')) || 0; } catch {}
+function neighbors(index) {
+  const column = index % size;
+  return [
+    column > 0 ? index - 1 : -1,
+    column < size - 1 ? index + 1 : -1,
+    index - size,
+    index + size
+  ].filter(i => i >= 0 && i < size * size);
+}
+function group(index) {
+  const found = new Set([index]);
+  for (const cell of found) {
+    for (const next of neighbors(cell)) {
+      if (grid[next] === grid[index]) found.add(next);
+    }
+  }
+  return found;
+}
+function hasMove() {
+  return grid.some((color, index) => neighbors(index).some(next => grid[next] === color));
+}
+function randomCandy() { return Math.floor(Math.random() * candies.length); }
+function updateStats() {
+  document.querySelector('#score').textContent = score;
+  document.querySelector('#moves').textContent = moves;
+  document.querySelector('#best').textContent = best;
+}
+function draw(fresh = new Set(), focusIndex = null) {
+  board.replaceChildren(...grid.map((color,index) => {
+    const tile = document.createElement('button');
+    tile.className = 'tile c' + color + (fresh.has(index) ? ' fresh' : '');
+    tile.textContent = candies[color][0];
+    tile.dataset.index = index;
+    tile.setAttribute('aria-label', candies[color][1] + '糖果，第' + (Math.floor(index / size) + 1) + '排第' + (index % size + 1) + '格');
+    return tile;
+  }));
+  if (focusIndex !== null) board.children[focusIndex].focus({preventScroll:true});
+}
+function start() {
+  score = 0;
+  moves = turnLimit;
+  do { grid = Array.from({length:size * size},randomCandy); } while (!hasMove());
+  updateStats();
+  draw();
+  overlay.hidden = true;
+  board.inert = false;
+  restart.hidden = false;
+  status.textContent = '斜角不算相連喔！';
+  board.firstElementChild.focus({preventScroll:true});
+}
+function refill() {
+  const fresh = new Set();
+  for (let column = 0; column < size; column++) {
+    let target = size - 1;
+    for (let row = size - 1; row >= 0; row--) {
+      const old = grid[row * size + column];
+      if (old !== null) grid[target-- * size + column] = old;
+    }
+    while (target >= 0) {
+      const index = target-- * size + column;
+      grid[index] = randomCandy();
+      fresh.add(index);
+    }
+  }
+  return fresh;
+}
+function finish() {
+  board.inert = true;
+  restart.hidden = true;
+  document.querySelector('#heading').textContent = '糖果收工！';
+  document.querySelector('#summary').textContent = '這輪得到 ' + score + ' 分！';
+  action.textContent = '再玩一次';
+  overlay.hidden = false;
+  action.focus({preventScroll:true});
+}
+board.addEventListener('click', event => {
+  const tile = event.target.closest('.tile');
+  if (!tile || board.inert) return;
+  const index = Number(tile.dataset.index);
+  const cells = group(index);
+  if (cells.size === 1) {
+    tile.classList.remove('no');
+    void tile.offsetWidth;
+    tile.classList.add('no');
+    status.textContent = '找找看旁邊有同色糖果的地方！';
+    return;
+  }
+  const points = cells.size ** 2 * 5;
+  score += points;
+  moves--;
+  if (score > best) {
+    best = score;
+    try { localStorage.setItem('candy-pop.best', String(best)); } catch {}
+  }
+  for (const cell of cells) grid[cell] = null;
+  let fresh = refill();
+  status.textContent = '碰！消掉 ' + cells.size + ' 顆，＋' + points + ' 分';
+  if (moves && !hasMove()) {
+    do { grid = Array.from({length:size * size},randomCandy); } while (!hasMove());
+    fresh = new Set(grid.keys());
+    status.textContent += '｜糖果已洗牌';
+  }
+  draw(fresh, event.detail === 0 ? index : null);
+  updateStats();
+  if (!moves) finish();
+});
+action.addEventListener('click',start);
+restart.addEventListener('click',start);
+grid = Array.from({length:size * size},(_,index) => (index + Math.floor(index / size)) % candies.length);
+score = 0;
+moves = turnLimit;
+draw();
+updateStats();
+</script>
+</body>
+</html>
